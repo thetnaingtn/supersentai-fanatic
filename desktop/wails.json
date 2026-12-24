@@ -1,0 +1,10 @@
+{
+ "$schema": "https://wails.io/schemas/config.v2.json",
+ "name": "sentai-fanatic",
+ "outputfilename": "Sentai Fanatic",
+ "frontend:dir": "../web",
+ "frontend:install": "pnpm install",
+ "frontend:build": "pnpm run build",
+ "frontend:dev:watcher": "pnpm run dev",
+ "frontend:dev:serverUrl": "http://localhost:8888"
+}

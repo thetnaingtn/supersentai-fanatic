@@ -1,0 +1,144 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, Check, ChevronRight, ExternalLink, Film, Globe, Heart, Library, Play, Search, Shield, X } from 'lucide-react'
+import { backend, clock, videoOrder } from './library'
+import type { Video } from './library'
+import Modal from './Modal'
+import ZokajBrowser from './ZokajBrowser'
+import CollectionCard from './CollectionCard'
+
+type View = 'library' | 'favorites' | 'movies'
+
+export default function App() {
+  const [videos, setVideos] = useState<Video[]>([])
+  const [view, setView] = useState<View>('library')
+  const [search, setSearch] = useState('')
+  const [series, setSeries] = useState<string | null>(null)
+  const [browsing, setBrowsing] = useState(false)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(!!backend)
+  const [active, setActive] = useState<Video | null>(null)
+  const [source, setSource] = useState('')
+  const [playerError, setPlayerError] = useState('')
+  const [resolving, setResolving] = useState(false)
+  const player = useRef<HTMLVideoElement>(null)
+  const writeQueue = useRef(Promise.resolve())
+  const lastSaved = useRef(0)
+  const request = useRef(0)
+
+  useEffect(() => {
+    if (!backend) return
+    backend.ListVideos().then(setVideos).catch(e => setError(String(e))).finally(() => setLoading(false))
+  }, [])
+
+  function save(video: Video, position: number, duration: number, completed = false) {
+    const api = backend
+    if (!api || !Number.isFinite(duration) || duration <= 0) return
+    const update = { position, duration, lastPlayed: Date.now() }
+    setVideos(items => items.map(v => v.id === video.id ? { ...v, ...update, watched: completed || v.watched } : v))
+    writeQueue.current = writeQueue.current.then(() => api.SaveProgress(video.id, position, duration, completed)).catch(e => setError(`Could not save progress: ${String(e)}`))
+  }
+
+  function flush() {
+    const element = player.current
+    if (active && active.source !== 'zokaj' && element && element.readyState >= 1) save(active, element.currentTime, element.duration, element.ended)
+  }
+
+  async function openVideo(video: Video) {
+    if (!backend) return
+    flush()
+    const ticket = ++request.current
+    setPlayerError('')
+    if (video.source === 'zokaj') {
+      setActive(video)
+      setSource('')
+      setResolving(true)
+      try {
+        const playback = await backend.ZokajPlayback(video.id)
+        if (ticket !== request.current) return
+        setSource(playback.embedUrl)
+        setVideos(items => items.map(v => v.id === video.id ? { ...v, lastPlayed: Date.now() } : v))
+        if (!playback.embedUrl) setPlayerError('No published player link was found. Open this episode on Zokaj to watch it there.')
+      } catch (e) { if (ticket === request.current) setPlayerError(String(e)) }
+      finally { if (ticket === request.current) setResolving(false) }
+      return
+    }
+    setResolving(false)
+    try {
+      const url = await backend.MediaURL(video.id)
+      if (ticket !== request.current) return
+      setSource(url)
+      setActive(video)
+      lastSaved.current = Date.now()
+    } catch (e) { setError(String(e)) }
+  }
+
+  function closePlayer() { flush(); request.current++; setActive(null); setSource(''); setPlayerError(''); setResolving(false) }
+
+  async function favorite(video: Video) {
+    if (!backend) return
+    try {
+      await backend.SetFavorite(video.id, !video.favorite)
+      setVideos(items => items.map(v => v.id === video.id ? { ...v, favorite: !video.favorite } : v))
+    } catch (e) { setError(String(e)) }
+  }
+
+  async function watched(video: Video) {
+    if (!backend) return
+    try {
+      await writeQueue.current
+      await backend.SetWatched(video.id, !video.watched)
+      setVideos(items => items.map(v => v.id === video.id ? { ...v, watched: !video.watched, position: 0 } : v))
+    } catch (e) { setError(String(e)) }
+  }
+
+  const ordered = useMemo(() => [...videos].sort(videoOrder), [videos])
+  const filtered = ordered.filter(v =>
+    (view !== 'favorites' || v.favorite) && (view !== 'movies' || v.kind === 'movie') &&
+    (!series || v.series === series) && `${v.title} ${v.series}`.toLowerCase().includes(search.toLowerCase()))
+  const collections = [...new Set(filtered.map(v => v.series))]
+  const recent = [...videos].filter(v => !v.watched && (v.position > 0 || v.source === 'zokaj' && v.lastPlayed > 0)).sort((a, b) => b.lastPlayed - a.lastPlayed)[0]
+  const queue = active ? ordered.filter(v => v.series === active.series && v.kind === active.kind) : []
+  const currentIndex = queue.findIndex(v => v.id === active?.id)
+  const next = currentIndex >= 0 ? queue[currentIndex + 1] : undefined
+
+  return <div className="app-shell">
+    <aside className="sidebar" inert={browsing || !!active}>
+      <a className="brand" href="#" onClick={e => { e.preventDefault(); setView('library'); setSeries(null) }}><span className="brand-icon"><Shield size={24} /></span><span>SENTAI<span className="brand-sub">FANATIC</span></span></a>
+      <p className="nav-label">YOUR SPACE</p>
+      <nav aria-label="Main navigation">
+        {([{ id: 'library', label: 'My library', icon: Library }, { id: 'favorites', label: 'Favorites', icon: Heart }, { id: 'movies', label: 'Movies', icon: Film }] as const).map(item => <button key={item.id} className={`nav-item ${view === item.id ? 'selected' : ''}`} onClick={() => { setView(item.id); setSeries(null); setSearch('') }}><item.icon size={19} />{item.label}<span>{item.id === 'library' ? videos.length : item.id === 'favorites' ? videos.filter(v => v.favorite).length : videos.filter(v => v.kind === 'movie').length}</span></button>)}
+      </nav>
+      <button className="nav-item source-nav" disabled={!backend} onClick={() => setBrowsing(true)}><Globe size={19} />Browse Zokaj</button>
+      <div className="sidebar-bottom"><span className="status-dot" />Personal library<p>Your stories. Your pace.</p></div>
+    </aside>
+    <main className="main-content" inert={browsing || !!active}>
+      <header className="topbar"><div className="breadcrumb">Your space <ChevronRight size={14} /><strong>{view === 'library' ? 'My library' : view === 'movies' ? 'Movies' : 'Favorites'}</strong></div><div className="search-box"><Search size={17} /><input aria-label="Search library" placeholder="Search your library…" value={search} onChange={e => setSearch(e.target.value)} /></div><span className="avatar">SF</span></header>
+      <div className="page-content">
+        {!backend && <div className="notice">Browser preview · Open the desktop app to browse Zokaj and watch your collections.</div>}
+        {error && <div role="alert" className="error-banner">{error}<button aria-label="Dismiss error" onClick={() => setError('')}><X size={16} /></button></div>}
+        <div className="page-heading"><div><p className="eyebrow">THE NEXT EPISODE IS WAITING</p><h1>{series || (view === 'library' ? 'Your Sentai universe.' : view === 'favorites' ? 'The ones you love.' : 'Make it a movie night.')}</h1><p className="muted">{videos.length ? `${new Set(videos.map(v => v.series)).size} collections · ${videos.length} videos · All at your own pace.` : 'A home for your favorite teams, stories, and heroic moments.'}</p></div><div className="heading-actions"><button className="primary" disabled={!backend} onClick={() => setBrowsing(true)}><Globe size={17} />Browse Zokaj</button></div></div>
+        {recent && view === 'library' && !series && !search && <section className="continue-card"><div className="continue-art"><Shield size={90} strokeWidth={1} /><span>つづく</span></div><div className="continue-info"><p className="eyebrow">CONTINUE WATCHING</p><p className="collection-name">{recent.series}</p><h2>{recent.title}</h2><p className="muted">{recent.source === 'zokaj' ? 'Zokaj · Last opened episode' : `${clock(recent.position)} / ${clock(recent.duration)}`}</p>{recent.source !== 'zokaj' && <div className="progress-track"><span style={{ width: `${Math.min(100, recent.position / recent.duration * 100)}%` }} /></div>}<button className="primary" onClick={() => void openVideo(recent)}><Play size={16} fill="currentColor" />{recent.source === 'zokaj' ? 'Continue episode' : 'Resume episode'}</button></div></section>}
+        <div className="section-heading"><h2>{series ? 'Episodes & movies' : view === 'favorites' ? 'Saved favorites' : 'Your collection'}<span className="count">{series ? filtered.length : collections.length}</span></h2><span className="muted small">{series ? 'Episodes in order' : 'Your saved collections'}</span></div>
+        {series && <button className="text-button back" onClick={() => setSeries(null)}><ArrowLeft size={15} />All collections</button>}
+        {loading ? <div className="empty-state"><p>Loading your library…</p></div> : !filtered.length ? <section className="empty-state"><div className="empty-art"><Film size={46} strokeWidth={1.2} /><span className="spark s1">✦</span><span className="spark s2">✦</span></div><h2>{search ? 'No matching videos' : view === 'favorites' ? 'Keep your favorites close.' : view === 'movies' ? 'Your movie nights start here.' : 'Every great team starts somewhere.'}</h2><p>{search ? 'Try another title or collection name.' : view === 'favorites' ? 'Tap the heart beside a video to find it here.' : 'Find a series on Zokaj, add it to your library, and start watching in order.'}</p>{!search && view !== 'favorites' && <button className="primary" disabled={!backend} onClick={() => setBrowsing(true)}><Globe size={18} />Browse Zokaj</button>}<span className="small muted">{view === 'favorites' ? 'Favorites stay in your library.' : 'Watch online without downloading video files.'}</span></section> : !series ? <div className="collection-grid">{collections.map((name, index) => <CollectionCard key={name} name={name} videos={filtered.filter(v => v.series === name)} index={index} onOpen={() => setSeries(name)} />)}</div> : <div className="episode-list">{filtered.map((v, index) => <div className="episode-row" key={v.id}><span className="episode-number">{String(index + 1).padStart(2, '0')}</span><button className="episode-title" onClick={() => void openVideo(v)}><span>{v.title}</span><small>{v.kind === 'movie' ? 'Movie' : 'Episode'} · {v.watched ? 'Watched' : v.position ? `Resume at ${clock(v.position)}` : v.source === 'zokaj' ? 'Watch on Zokaj' : 'Ready to watch'}</small></button><button className={`icon-button ${v.favorite ? 'is-favorite' : ''}`} aria-label={v.favorite ? `Unfavorite ${v.title}` : `Favorite ${v.title}`} onClick={() => void favorite(v)}><Heart size={18} fill={v.favorite ? 'currentColor' : 'none'} /></button><button className={`icon-button ${v.watched ? 'is-watched' : ''}`} aria-label={v.watched ? `Mark ${v.title} unwatched` : `Mark ${v.title} watched`} onClick={() => void watched(v)}><Check size={19} /></button><button className="play-button" aria-label={`Play ${v.title}`} onClick={() => void openVideo(v)}><Play size={15} fill="currentColor" /></button></div>)}</div>}
+        <footer className="page-footer"><Shield size={14} /><span>Made for your next adventure.</span><span>Sentai Fanatic · Personal edition</span></footer>
+      </div>
+    </main>
+    {browsing && <ZokajBrowser onClose={() => setBrowsing(false)} onImported={items => { setVideos(items); setBrowsing(false); setView('library'); setSeries(null); setSearch('') }} />}
+
+    {active && <Modal label="Video player" player onClose={closePlayer}>
+      <header><div><p className="eyebrow">{active.series} · {active.source === 'zokaj' ? 'ZOKAJ' : 'LOCAL VIDEO'}</p><h2>{active.title}</h2></div><button className="icon-button" aria-label="Close player" onClick={closePlayer}><X size={24} /></button></header>
+      {active.source === 'zokaj' ? <>
+        {resolving && <div className="source-loading">Finding the published player…</div>}
+        {source && <iframe key={active.id} className="online-player" src={source} title={`${active.series} — ${active.title}`} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen sandbox="allow-scripts allow-same-origin allow-presentation" referrerPolicy="strict-origin-when-cross-origin" />}
+        {playerError && <p role="alert" className="player-error">{playerError}</p>}
+        <div className="online-player-tools"><button className="text-button" onClick={() => { backend?.OpenZokajPage(active.sourceUrl).catch(e => setPlayerError(String(e))) }}>Open on Zokaj<ExternalLink size={15} /></button><button className="secondary" onClick={() => void watched(videos.find(v => v.id === active.id) || active)}><Check size={16} />{videos.find(v => v.id === active.id)?.watched ? 'Mark unwatched' : 'Mark watched'}</button></div>
+      </> : <>
+        <video key={active.id} ref={player} src={source} controls autoPlay playsInline onLoadedMetadata={e => { if (!active.watched) e.currentTarget.currentTime = Math.min(active.position, Math.max(0, e.currentTarget.duration - 1)) }} onTimeUpdate={e => { if (Date.now() - lastSaved.current >= 5000) { lastSaved.current = Date.now(); save(active, e.currentTarget.currentTime, e.currentTarget.duration) } }} onPause={flush} onSeeked={flush} onEnded={e => save(active, e.currentTarget.duration, e.currentTarget.duration, true)} onError={() => setPlayerError('This video could not be played. Check that the file still exists. For unsupported codecs, try an MP4 with H.264 video and AAC audio.')} />
+        {playerError && <p role="alert" className="player-error">{playerError}</p>}
+      </>}
+      <footer><span className="muted small">{active.source === 'zokaj' ? 'The source player controls playback and may show ads. Mark episodes watched yourself; playback time cannot be read.' : 'Progress saves as you watch. Use the player menu for playback speed.'}</span>{next && <button className="secondary" onClick={() => void openVideo(next)}>Next {active.kind === 'movie' ? 'video' : 'episode'}<ArrowRight size={17} /></button>}</footer>
+    </Modal>}
+
+  </div>
+}
