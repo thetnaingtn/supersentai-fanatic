@@ -108,6 +108,25 @@ func migrateSources(db *sql.DB) error {
 
 func (l *Library) Close() error { return l.db.Close() }
 
+// DeleteCollection removes library records only. It never deletes video files.
+func (l *Library) DeleteCollection(series string) error {
+	if strings.TrimSpace(series) == "" {
+		return errors.New("choose a collection to delete")
+	}
+	result, err := l.db.Exec(`DELETE FROM videos WHERE series=?`, series)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return errors.New("collection not found")
+	}
+	return nil
+}
+
 func (l *Library) List() ([]Video, error) {
 	rows, err := l.db.Query(`SELECT id,title,series,kind,path,position,duration,favorite,watched,last_played,source,source_url,cover_url FROM videos ORDER BY series,title`)
 	if err != nil {

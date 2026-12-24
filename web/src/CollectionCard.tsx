@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Shield } from 'lucide-react'
+import { Shield, Trash2 } from 'lucide-react'
 import { backend } from './library'
 import type { Video } from './library'
 
@@ -18,11 +18,12 @@ function loadArtwork(series: string): Promise<string> {
   return request
 }
 
-export default function CollectionCard({ name, videos, index, onOpen }: {
+export default function CollectionCard({ name, videos, index, onOpen, onDelete }: {
   name: string
   videos: Video[]
   index: number
   onOpen: () => void
+  onDelete: () => void
 }) {
   const online = videos.some(v => v.source === 'zokaj')
   const savedCover = videos.find(v => v.coverUrl)?.coverUrl || ''
@@ -39,7 +40,8 @@ export default function CollectionCard({ name, videos, index, onOpen }: {
     return () => { cancelled = true }
   }, [name, savedCover, online])
 
-  return <button type="button" className="collection-card" onClick={onOpen}>
+  return <article className="collection-card">
+    <button type="button" className="collection-open" aria-label={`Open ${name}`} onClick={onOpen}>
     <div className={`collection-art color-${index % 4}${hasCover ? ' has-cover' : ''}`}>
       {hasCover
         ? <img className="collection-cover" src={cover} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedCover(cover)} />
@@ -52,5 +54,7 @@ export default function CollectionCard({ name, videos, index, onOpen }: {
       <p>{videos.length} {videos.length === 1 ? 'video' : 'videos'} <span>·</span> {watched} watched</p>
       <div className="progress-track"><span style={{ width: `${watched / videos.length * 100}%` }} /></div>
     </div>
-  </button>
+    </button>
+    <button type="button" className="collection-delete" aria-label={`Delete ${name} collection`} title="Delete collection" onClick={onDelete} disabled={!backend}><Trash2 size={16} /></button>
+  </article>
 }

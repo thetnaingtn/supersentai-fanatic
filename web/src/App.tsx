@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, ChevronRight, ExternalLink, Film, Globe, Heart, Library, Play, Search, Shield, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronRight, ExternalLink, Film, Globe, Heart, Library, LoaderCircle, Play, Search, Shield, Trash2, X } from 'lucide-react'
 import { backend, clock, videoOrder } from './library'
 import type { Video } from './library'
 import Modal from './Modal'
@@ -14,6 +14,9 @@ export default function App() {
   const [search, setSearch] = useState('')
   const [series, setSeries] = useState<string | null>(null)
   const [browsing, setBrowsing] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(!!backend)
   const [active, setActive] = useState<Video | null>(null)
@@ -24,6 +27,28 @@ export default function App() {
   const writeQueue = useRef(Promise.resolve())
   const lastSaved = useRef(0)
   const request = useRef(0)
+  const deleteInFlight = useRef(false)
+
+  function askDelete(name: string) {
+    setDeleteError('')
+    setPendingDelete(name)
+  }
+
+  async function confirmDelete() {
+    if (!backend || pendingDelete === null || deleteInFlight.current) return
+    const name = pendingDelete
+    deleteInFlight.current = true
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      await writeQueue.current
+      await backend.DeleteCollection(name)
+      setVideos(items => items.filter(v => v.series !== name))
+      if (series === name) setSeries(null)
+      setPendingDelete(null)
+    } catch (e) { setDeleteError(String(e)) }
+    finally { deleteInFlight.current = false; setDeleting(false) }
+  }
 
   useEffect(() => {
     if (!backend) return
@@ -100,9 +125,10 @@ export default function App() {
   const queue = active ? ordered.filter(v => v.series === active.series && v.kind === active.kind) : []
   const currentIndex = queue.findIndex(v => v.id === active?.id)
   const next = currentIndex >= 0 ? queue[currentIndex + 1] : undefined
+  const deleteCount = videos.filter(v => v.series === pendingDelete).length
 
   return <div className="app-shell">
-    <aside className="sidebar" inert={browsing || !!active}>
+    <aside className="sidebar" inert={browsing || !!active || pendingDelete !== null}>
       <a className="brand" href="#" onClick={e => { e.preventDefault(); setView('library'); setSeries(null) }}><span className="brand-icon"><Shield size={24} /></span><span>SENTAI<span className="brand-sub">FANATIC</span></span></a>
       <p className="nav-label">YOUR SPACE</p>
       <nav aria-label="Main navigation">
@@ -111,7 +137,7 @@ export default function App() {
       <button className="nav-item source-nav" disabled={!backend} onClick={() => setBrowsing(true)}><Globe size={19} />Browse Zokaj</button>
       <div className="sidebar-bottom"><span className="status-dot" />Personal library<p>Your stories. Your pace.</p></div>
     </aside>
-    <main className="main-content" inert={browsing || !!active}>
+    <main className="main-content" inert={browsing || !!active || pendingDelete !== null}>
       <header className="topbar"><div className="breadcrumb">Your space <ChevronRight size={14} /><strong>{view === 'library' ? 'My library' : view === 'movies' ? 'Movies' : 'Favorites'}</strong></div><div className="search-box"><Search size={17} /><input aria-label="Search library" placeholder="Search your library…" value={search} onChange={e => setSearch(e.target.value)} /></div><span className="avatar">SF</span></header>
       <div className="page-content">
         {!backend && <div className="notice">Browser preview · Open the desktop app to browse Zokaj and watch your collections.</div>}
@@ -120,10 +146,21 @@ export default function App() {
         {recent && view === 'library' && !series && !search && <section className="continue-card"><div className="continue-art"><Shield size={90} strokeWidth={1} /><span>つづく</span></div><div className="continue-info"><p className="eyebrow">CONTINUE WATCHING</p><p className="collection-name">{recent.series}</p><h2>{recent.title}</h2><p className="muted">{recent.source === 'zokaj' ? 'Zokaj · Last opened episode' : `${clock(recent.position)} / ${clock(recent.duration)}`}</p>{recent.source !== 'zokaj' && <div className="progress-track"><span style={{ width: `${Math.min(100, recent.position / recent.duration * 100)}%` }} /></div>}<button className="primary" onClick={() => void openVideo(recent)}><Play size={16} fill="currentColor" />{recent.source === 'zokaj' ? 'Continue episode' : 'Resume episode'}</button></div></section>}
         <div className="section-heading"><h2>{series ? 'Episodes & movies' : view === 'favorites' ? 'Saved favorites' : 'Your collection'}<span className="count">{series ? filtered.length : collections.length}</span></h2><span className="muted small">{series ? 'Episodes in order' : 'Your saved collections'}</span></div>
         {series && <button className="text-button back" onClick={() => setSeries(null)}><ArrowLeft size={15} />All collections</button>}
-        {loading ? <div className="empty-state"><p>Loading your library…</p></div> : !filtered.length ? <section className="empty-state"><div className="empty-art"><Film size={46} strokeWidth={1.2} /><span className="spark s1">✦</span><span className="spark s2">✦</span></div><h2>{search ? 'No matching videos' : view === 'favorites' ? 'Keep your favorites close.' : view === 'movies' ? 'Your movie nights start here.' : 'Every great team starts somewhere.'}</h2><p>{search ? 'Try another title or collection name.' : view === 'favorites' ? 'Tap the heart beside a video to find it here.' : 'Find a series on Zokaj, add it to your library, and start watching in order.'}</p>{!search && view !== 'favorites' && <button className="primary" disabled={!backend} onClick={() => setBrowsing(true)}><Globe size={18} />Browse Zokaj</button>}<span className="small muted">{view === 'favorites' ? 'Favorites stay in your library.' : 'Watch online without downloading video files.'}</span></section> : !series ? <div className="collection-grid">{collections.map((name, index) => <CollectionCard key={name} name={name} videos={filtered.filter(v => v.series === name)} index={index} onOpen={() => setSeries(name)} />)}</div> : <div className="episode-list">{filtered.map((v, index) => <div className="episode-row" key={v.id}><span className="episode-number">{String(index + 1).padStart(2, '0')}</span><button className="episode-title" onClick={() => void openVideo(v)}><span>{v.title}</span><small>{v.kind === 'movie' ? 'Movie' : 'Episode'} · {v.watched ? 'Watched' : v.position ? `Resume at ${clock(v.position)}` : v.source === 'zokaj' ? 'Watch on Zokaj' : 'Ready to watch'}</small></button><button className={`icon-button ${v.favorite ? 'is-favorite' : ''}`} aria-label={v.favorite ? `Unfavorite ${v.title}` : `Favorite ${v.title}`} onClick={() => void favorite(v)}><Heart size={18} fill={v.favorite ? 'currentColor' : 'none'} /></button><button className={`icon-button ${v.watched ? 'is-watched' : ''}`} aria-label={v.watched ? `Mark ${v.title} unwatched` : `Mark ${v.title} watched`} onClick={() => void watched(v)}><Check size={19} /></button><button className="play-button" aria-label={`Play ${v.title}`} onClick={() => void openVideo(v)}><Play size={15} fill="currentColor" /></button></div>)}</div>}
+        {loading ? <div className="empty-state"><p>Loading your library…</p></div> : !filtered.length ? <section className="empty-state"><div className="empty-art"><Film size={46} strokeWidth={1.2} /><span className="spark s1">✦</span><span className="spark s2">✦</span></div><h2>{search ? 'No matching videos' : view === 'favorites' ? 'Keep your favorites close.' : view === 'movies' ? 'Your movie nights start here.' : 'Every great team starts somewhere.'}</h2><p>{search ? 'Try another title or collection name.' : view === 'favorites' ? 'Tap the heart beside a video to find it here.' : 'Find a series on Zokaj, add it to your library, and start watching in order.'}</p>{!search && view !== 'favorites' && <button className="primary" disabled={!backend} onClick={() => setBrowsing(true)}><Globe size={18} />Browse Zokaj</button>}<span className="small muted">{view === 'favorites' ? 'Favorites stay in your library.' : 'Watch online without downloading video files.'}</span></section> : !series ? <div className="collection-grid">{collections.map((name, index) => <CollectionCard key={name} name={name} videos={filtered.filter(v => v.series === name)} index={index} onOpen={() => setSeries(name)} onDelete={() => askDelete(name)} />)}</div> : <div className="episode-list">{filtered.map((v, index) => <div className="episode-row" key={v.id}><span className="episode-number">{String(index + 1).padStart(2, '0')}</span><button className="episode-title" onClick={() => void openVideo(v)}><span>{v.title}</span><small>{v.kind === 'movie' ? 'Movie' : 'Episode'} · {v.watched ? 'Watched' : v.position ? `Resume at ${clock(v.position)}` : v.source === 'zokaj' ? 'Watch on Zokaj' : 'Ready to watch'}</small></button><button className={`icon-button ${v.favorite ? 'is-favorite' : ''}`} aria-label={v.favorite ? `Unfavorite ${v.title}` : `Favorite ${v.title}`} onClick={() => void favorite(v)}><Heart size={18} fill={v.favorite ? 'currentColor' : 'none'} /></button><button className={`icon-button ${v.watched ? 'is-watched' : ''}`} aria-label={v.watched ? `Mark ${v.title} unwatched` : `Mark ${v.title} watched`} onClick={() => void watched(v)}><Check size={19} /></button><button className="play-button" aria-label={`Play ${v.title}`} onClick={() => void openVideo(v)}><Play size={15} fill="currentColor" /></button></div>)}</div>}
         <footer className="page-footer"><Shield size={14} /><span>Made for your next adventure.</span><span>Sentai Fanatic · Personal edition</span></footer>
       </div>
     </main>
+    {pendingDelete !== null && <Modal label="Delete collection?" onClose={() => { if (!deleteInFlight.current) setPendingDelete(null) }}>
+      <Trash2 className="dialog-icon" size={30} />
+      <h2>Delete collection?</h2>
+      <p className="muted">Remove <strong className="delete-collection-name">{pendingDelete}</strong> and its {deleteCount} {deleteCount === 1 ? 'video' : 'videos'} from your library?</p>
+      <p className="muted delete-explanation">Its favorites and watched status will also be removed. You can add the collection again from Zokaj.</p>
+      {deleteError && <p role="alert" className="error-banner">{deleteError}</p>}
+      <div className="confirmation-actions">
+        <button type="button" className="secondary" disabled={deleting} onClick={() => setPendingDelete(null)}>Cancel</button>
+        <button type="button" className="danger-button" disabled={deleting || !backend} aria-busy={deleting} onClick={() => void confirmDelete()}>{deleting ? <LoaderCircle size={16} className="animate-spin" /> : <Trash2 size={16} />}{deleting ? 'Deleting…' : 'Delete collection'}</button>
+      </div>
+    </Modal>}
     {browsing && <ZokajBrowser onClose={() => setBrowsing(false)} onImported={items => { setVideos(items); setBrowsing(false); setView('library'); setSeries(null); setSearch('') }} />}
 
     {active && <Modal label="Video player" player onClose={closePlayer}>

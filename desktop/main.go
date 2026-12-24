@@ -84,6 +84,7 @@ func (a *App) OpenZokajPage(page string) error {
 }
 
 func (a *App) ListVideos() ([]library.Video, error) { return a.library.List() }
+func (a *App) DeleteCollection(series string) error { return a.library.DeleteCollection(series) }
 func (a *App) SaveProgress(id string, position, duration float64, completed bool) error {
 	return a.library.SaveProgress(id, position, duration, completed)
 }

@@ -20,6 +20,7 @@ export interface ZokajPlayback { pageUrl: string; embedUrl: string }
 
 interface Backend {
   ListVideos(): Promise<Video[]>
+  DeleteCollection(series: string): Promise<void>
   SaveProgress(id: string, position: number, duration: number, completed: boolean): Promise<void>
   SetFavorite(id: string, value: boolean): Promise<void>
   SetWatched(id: string, value: boolean): Promise<void>
