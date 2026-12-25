@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, ChevronRight, ExternalLink, Film, Globe, Heart, Library, LoaderCircle, Play, Search, Shield, Trash2, X } from 'lucide-react'
-import { backend, clock, videoOrder } from './library'
-import type { Video } from './library'
+import { ArrowLeft, ArrowRight, Check, ChevronRight, ExternalLink, Film, Globe, Heart, Library, LoaderCircle, Search, Shield, Trash2, X } from 'lucide-react'
+import { backend, videoOrder, sortedCollections } from './library'
+import type { Video, CollectionSort } from './library'
 import Modal from './Modal'
 import ZokajBrowser from './ZokajBrowser'
 import CollectionCard from './CollectionCard'
 import EpisodeRow from './EpisodeRow'
+import ContinueWatchingCard from './ContinueWatchingCard'
 
-type View = 'library' | 'favorites' | 'movies'
+type View = 'library' | 'series' | 'favorites' | 'movies'
 
 export default function App() {
   const [videos, setVideos] = useState<Video[]>([])
   const [view, setView] = useState<View>('library')
+  const [sort, setSort] = useState<CollectionSort>('name-asc')
+  const [fetchingYears, setFetchingYears] = useState(false)
   const [search, setSearch] = useState('')
   const [series, setSeries] = useState<string | null>(null)
   const [browsing, setBrowsing] = useState(false)
@@ -83,7 +86,7 @@ export default function App() {
         const playback = await backend.ZokajPlayback(video.id)
         if (ticket !== request.current) return
         setSource(playback.embedUrl)
-        setVideos(items => items.map(v => v.id === video.id ? { ...v, lastPlayed: Date.now() } : v))
+        setVideos(items => items.map(v => v.id === video.id ? { ...v, lastPlayed: Date.now(), thumbnailUrl: playback.thumbnailUrl || v.thumbnailUrl } : v))
         if (!playback.embedUrl) setPlayerError('No published player link was found. Open this episode on Zokaj to watch it there.')
       } catch (e) { if (ticket === request.current) setPlayerError(String(e)) }
       finally { if (ticket === request.current) setResolving(false) }
@@ -120,9 +123,24 @@ export default function App() {
 
   const ordered = useMemo(() => [...videos].sort(videoOrder), [videos])
   const filtered = ordered.filter(v =>
-    (view !== 'favorites' || v.favorite) && (view !== 'movies' || v.kind === 'movie') &&
+    (view !== 'favorites' || v.favorite) && (view !== 'movies' || v.kind === 'movie') && (view !== 'series' || v.kind === 'episode') &&
     (!series || v.series === series) && `${v.title} ${v.series}`.toLowerCase().includes(search.toLowerCase()))
-  const collections = [...new Set(filtered.map(v => v.series))]
+  const collections = sortedCollections(filtered, sort)
+  const seriesCount = new Set(videos.filter(v => v.kind === 'episode').map(v => v.series)).size
+  const movieCount = new Set(videos.filter(v => v.kind === 'movie').map(v => v.series)).size
+  const missingYears = videos.some(v => v.source === 'zokaj' && !v.releaseYear)
+
+  function navigate(nextView: View) { setView(nextView); setSeries(null); setSearch('') }
+
+  async function fetchMissingYears() {
+    if (!backend || fetchingYears) return
+    setFetchingYears(true)
+    try { setVideos(await backend.FetchMissingReleaseYears()) }
+    catch (e) {
+      setError(String(e))
+      try { setVideos(await backend.ListVideos()) } catch { /* Keep the current library if reload fails. */ }
+    } finally { setFetchingYears(false) }
+  }
   const recent = [...videos].filter(v => !v.watched && (v.position > 0 || v.source === 'zokaj' && v.lastPlayed > 0)).sort((a, b) => b.lastPlayed - a.lastPlayed)[0]
   const queue = active ? ordered.filter(v => v.series === active.series && v.kind === active.kind) : []
   const currentIndex = queue.findIndex(v => v.id === active?.id)
@@ -135,20 +153,29 @@ export default function App() {
       <a className="brand" href="#" onClick={e => { e.preventDefault(); setView('library'); setSeries(null) }}><span className="brand-icon"><Shield size={24} /></span><span>SENTAI<span className="brand-sub">FANATIC</span></span></a>
       <p className="nav-label">YOUR SPACE</p>
       <nav aria-label="Main navigation">
-        {([{ id: 'library', label: 'My library', icon: Library }, { id: 'favorites', label: 'Favorites', icon: Heart }, { id: 'movies', label: 'Movies', icon: Film }] as const).map(item => <button key={item.id} className={`nav-item ${view === item.id ? 'selected' : ''}`} onClick={() => { setView(item.id); setSeries(null); setSearch('') }}><item.icon size={19} />{item.label}<span>{item.id === 'library' ? videos.length : item.id === 'favorites' ? videos.filter(v => v.favorite).length : videos.filter(v => v.kind === 'movie').length}</span></button>)}
+        <button className={`nav-item ${view === 'library' ? 'selected' : ''}`} aria-current={view === 'library' ? 'page' : undefined} onClick={() => navigate('library')}><Library size={19} />My library<span>{new Set(videos.map(v => v.series)).size}</span></button>
+        <div className="library-children" role="group" aria-label="My library">
+          <button className={`nav-item ${view === 'series' ? 'selected' : ''}`} aria-current={view === 'series' ? 'page' : undefined} onClick={() => navigate('series')}><Library size={17} />Series<span>{seriesCount}</span></button>
+          <button className={`nav-item ${view === 'movies' ? 'selected' : ''}`} aria-current={view === 'movies' ? 'page' : undefined} onClick={() => navigate('movies')}><Film size={17} />Movies<span>{movieCount}</span></button>
+        </div>
+        <button className={`nav-item ${view === 'favorites' ? 'selected' : ''}`} aria-current={view === 'favorites' ? 'page' : undefined} onClick={() => navigate('favorites')}><Heart size={19} />Favorites<span>{videos.filter(v => v.favorite).length}</span></button>
       </nav>
       <button className="nav-item source-nav" disabled={!backend} onClick={() => setBrowsing(true)}><Globe size={19} />Browse Zokaj</button>
       <div className="sidebar-bottom"><span className="status-dot" />Personal library<p>Your stories. Your pace.</p></div>
     </aside>
     <main className="main-content" inert={browsing || !!active || pendingDelete !== null}>
-      <header className="topbar"><div className="breadcrumb">Your space <ChevronRight size={14} /><strong>{view === 'library' ? 'My library' : view === 'movies' ? 'Movies' : 'Favorites'}</strong></div><div className="search-box"><Search size={17} /><input aria-label="Search library" placeholder="Search your library…" value={search} onChange={e => setSearch(e.target.value)} /></div><span className="avatar">SF</span></header>
+      <header className="topbar"><div className="breadcrumb">Your space <ChevronRight size={14} /><strong>{view === 'library' ? 'My library' : view === 'series' ? 'My library / Series' : view === 'movies' ? 'My library / Movies' : 'Favorites'}</strong></div><div className="search-box"><Search size={17} /><input aria-label="Search library" placeholder="Search your library…" value={search} onChange={e => setSearch(e.target.value)} /></div><span className="avatar">SF</span></header>
       <div className="page-content">
         {!backend && <div className="notice">Browser preview · Open the desktop app to browse Zokaj and watch your collections.</div>}
         {metadataNotice && <div role="status" className="notice metadata-notice">{metadataNotice}<button className="icon-button" aria-label="Dismiss metadata notice" onClick={() => setMetadataNotice('')}><X size={16} /></button></div>}
         {error && <div role="alert" className="error-banner">{error}<button aria-label="Dismiss error" onClick={() => setError('')}><X size={16} /></button></div>}
-        <div className="page-heading"><div><p className="eyebrow">THE NEXT EPISODE IS WAITING</p><h1>{series || (view === 'library' ? 'Your Sentai universe.' : view === 'favorites' ? 'The ones you love.' : 'Make it a movie night.')}</h1><p className="muted">{videos.length ? `${new Set(videos.map(v => v.series)).size} collections · ${videos.length} videos · All at your own pace.` : 'A home for your favorite teams, stories, and heroic moments.'}</p></div><div className="heading-actions"><button className="primary" disabled={!backend} onClick={() => setBrowsing(true)}><Globe size={17} />Browse Zokaj</button></div></div>
-        {recent && view === 'library' && !series && !search && <section className="continue-card"><div className="continue-art"><Shield size={90} strokeWidth={1} /><span>つづく</span></div><div className="continue-info"><p className="eyebrow">CONTINUE WATCHING</p><p className="collection-name">{recent.series}</p><h2>{recent.title}</h2><p className="muted">{recent.source === 'zokaj' ? 'Zokaj · Last opened episode' : `${clock(recent.position)} / ${clock(recent.duration)}`}</p>{recent.source !== 'zokaj' && <div className="progress-track"><span style={{ width: `${Math.min(100, recent.position / recent.duration * 100)}%` }} /></div>}<button className="primary" onClick={() => void openVideo(recent)}><Play size={16} fill="currentColor" />{recent.source === 'zokaj' ? 'Continue episode' : 'Resume episode'}</button></div></section>}
-        <div className="section-heading"><h2>{series ? 'Episodes & movies' : view === 'favorites' ? 'Saved favorites' : 'Your collection'}<span className="count">{series ? filtered.length : collections.length}</span></h2><span className="muted small">{series ? 'Episodes in order' : 'Your saved collections'}</span></div>
+        <div className="page-heading"><div><p className="eyebrow">THE NEXT EPISODE IS WAITING</p><h1>{series || (view === 'library' ? 'Your Sentai universe.' : view === 'favorites' ? 'The ones you love.' : view === 'series' ? 'Your Sentai series.' : 'Make it a movie night.')}</h1><p className="muted">{videos.length ? `${seriesCount} series · ${movieCount} ${movieCount === 1 ? 'movie' : 'movies'} · All at your own pace.` : 'A home for your favorite teams, stories, and heroic moments.'}</p></div><div className="heading-actions"><button className="primary" disabled={!backend} onClick={() => setBrowsing(true)}><Globe size={17} />Browse Zokaj</button></div></div>
+        {recent && view === 'library' && !series && !search && <ContinueWatchingCard key={recent.id} video={recent} collectionCover={videos.find(v => v.series === recent.series && v.coverUrl)?.coverUrl || ''} onPlay={() => void openVideo(recent)} />}
+        <div className="section-heading"><h2>{series ? 'Episodes & movies' : view === 'favorites' ? 'Saved favorites' : view === 'series' ? 'Your series' : view === 'movies' ? 'Your movies' : 'Your collection'}<span className="count">{series ? filtered.length : collections.length}</span></h2>{series ? <span className="muted small">Episodes in order</span> : <div className="collection-controls">
+          {missingYears && <button className="text-button" disabled={!backend || fetchingYears} onClick={() => void fetchMissingYears()}>{fetchingYears && <LoaderCircle size={14} className="animate-spin" />}{fetchingYears ? 'Fetching years…' : 'Fetch missing years'}</button>}
+          <label className="collection-sort">Sort by<select value={sort} onChange={e => setSort(e.target.value as CollectionSort)}><option value="name-asc">Name: A–Z</option><option value="name-desc">Name: Z–A</option><option value="year-desc">Release year: newest</option><option value="year-asc">Release year: oldest</option></select></label>
+        </div>}</div>
+        {!series && sort.startsWith('year-') && <p className="muted small sort-note">Collections without a release year appear last.</p>}
         {series && <button className="text-button back" onClick={() => setSeries(null)}><ArrowLeft size={15} />All collections</button>}
         {loading ? <div className="empty-state"><p>Loading your library…</p></div> : !filtered.length ? <section className="empty-state"><div className="empty-art"><Film size={46} strokeWidth={1.2} /><span className="spark s1">✦</span><span className="spark s2">✦</span></div><h2>{search ? 'No matching videos' : view === 'favorites' ? 'Keep your favorites close.' : view === 'movies' ? 'Your movie nights start here.' : 'Every great team starts somewhere.'}</h2><p>{search ? 'Try another title or collection name.' : view === 'favorites' ? 'Tap the heart beside a video to find it here.' : 'Find a series on Zokaj, add it to your library, and start watching in order.'}</p>{!search && view !== 'favorites' && <button className="primary" disabled={!backend} onClick={() => setBrowsing(true)}><Globe size={18} />Browse Zokaj</button>}<span className="small muted">{view === 'favorites' ? 'Favorites stay in your library.' : 'Watch online without downloading video files.'}</span></section> : !series ? <div className="collection-grid">{collections.map((name, index) => <CollectionCard key={name} name={name} videos={filtered.filter(v => v.series === name)} index={index} onOpen={() => setSeries(name)} onDelete={() => askDelete(name)} />)}</div> : <div className="episode-list">{filtered.map((v, index) => <EpisodeRow key={v.id} video={v} index={index} onPlay={() => void openVideo(v)} onFavorite={() => void favorite(v)} onWatched={() => void watched(v)} onSource={() => { backend?.OpenFandomPage(v.metadataUrl).catch(e => setError(String(e))) }} />)}</div>}
 
@@ -166,7 +193,7 @@ export default function App() {
         <button type="button" className="danger-button" disabled={deleting || !backend} aria-busy={deleting} onClick={() => void confirmDelete()}>{deleting ? <LoaderCircle size={16} className="animate-spin" /> : <Trash2 size={16} />}{deleting ? 'Deleting…' : 'Delete collection'}</button>
       </div>
     </Modal>}
-    {browsing && <ZokajBrowser onClose={() => setBrowsing(false)} onImported={(items, warning) => { setVideos(items); setMetadataNotice(warning); setBrowsing(false); setView('library'); setSeries(null); setSearch('') }} />}
+    {browsing && <ZokajBrowser videos={videos} onClose={() => setBrowsing(false)} onImported={(items, warning) => { setVideos(items); setMetadataNotice(warning) }} />}
 
     {active && <Modal label="Video player" player onClose={closePlayer}>
       <header><div><p className="eyebrow">{active.series} · {active.source === 'zokaj' ? 'ZOKAJ' : 'LOCAL VIDEO'}</p><h2>{active.title}</h2></div><button className="icon-button" aria-label="Close player" onClick={closePlayer}><X size={24} /></button></header>

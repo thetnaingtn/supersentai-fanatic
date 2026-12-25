@@ -96,6 +96,9 @@ func (a *App) ZokajPlayback(id string) (zokaj.Playback, error) {
 	if err := a.library.MarkOpened(id); err != nil {
 		return result, err
 	}
+	if err := a.library.SaveThumbnail(id, result.ThumbnailURL); err != nil {
+		slog.Warn("could not save video thumbnail", "video", id, "error", err)
+	}
 	return result, nil
 }
 func (a *App) OpenZokajPage(page string) error {
@@ -161,4 +164,32 @@ func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// FetchMissingReleaseYears is explicit and only reads collection page metadata.
+func (a *App) FetchMissingReleaseYears() ([]library.Video, error) {
+	videos, err := a.library.List()
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	missing := 0
+	for _, video := range videos {
+		if video.Source != "zokaj" || video.ReleaseYear != 0 || seen[video.Series] {
+			continue
+		}
+		seen[video.Series] = true
+		year, fetchErr := a.zokaj.ReleaseYear(a.ctx, video.SourceURL)
+		if fetchErr != nil || year == 0 {
+			missing++
+			continue
+		}
+		if err := a.library.SaveReleaseYear(video.Series, year); err != nil {
+			return nil, err
+		}
+	}
+	if missing > 0 {
+		return nil, fmt.Errorf("Release years could not be found for %d collections. Other years were saved; you can retry later.", missing)
+	}
+	return a.library.List()
 }

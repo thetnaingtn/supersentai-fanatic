@@ -12,7 +12,7 @@ export default function ZokajCatalogCard({ title, index, adding, disabled, onAdd
   const [failedCover, setFailedCover] = useState('')
   const hasCover = !!title.coverUrl && failedCover !== title.coverUrl
 
-  return <article className="collection-card source-card">
+  return <article className="collection-card source-card" data-catalog-url={title.url}>
     <div className={`collection-art color-${index % 4}${hasCover ? ' has-cover' : ''}`}>
       {hasCover
         ? <img className="collection-cover" src={title.coverUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedCover(title.coverUrl)} />

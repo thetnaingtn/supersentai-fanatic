@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Shield, Trash2 } from 'lucide-react'
-import { backend } from './library'
+import { backend, collectionYear } from './library'
 import type { Video } from './library'
 
 // Share pending requests so React Strict Mode and repeated views don't fetch
@@ -31,6 +31,7 @@ export default function CollectionCard({ name, videos, index, onOpen, onDelete }
   const [failedCover, setFailedCover] = useState('')
   const cover = savedCover || fetchedCover
   const hasCover = !!cover && cover !== failedCover
+  const year = collectionYear(videos)
   const watched = videos.filter(v => v.watched).length
 
   useEffect(() => {
@@ -46,6 +47,7 @@ export default function CollectionCard({ name, videos, index, onOpen, onDelete }
       {hasCover
         ? <img className="collection-cover" src={cover} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedCover(cover)} />
         : <Shield size={76} strokeWidth={1} />}
+      {year > 0 && <span className="collection-year">{year}</span>}
       <span className="collection-badge">{online ? 'ZOKAJ COLLECTION' : 'LOCAL COLLECTION'}</span>
       {!hasCover && <span className="art-number">{String(index + 1).padStart(2, '0')}</span>}
     </div>

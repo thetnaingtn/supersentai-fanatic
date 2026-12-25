@@ -67,3 +67,38 @@ func TestFandomMetadataPersistsAndSurvivesSourceFallback(t *testing.T) {
 		t.Fatal("summary refresh failed")
 	}
 }
+
+func TestEpisodeThumbnailPersistsAndSurvivesCollectionRefresh(t *testing.T) {
+	l, _, dbPath := fixture(t)
+	series := zokaj.Series{Title: "Team", Kind: "episode", Episodes: []zokaj.Episode{{Number: 1, Title: "Episode 01", URL: "https://zokaj.com/team.html?ep=1"}}}
+	if err := l.ImportZokaj(series); err != nil {
+		t.Fatal(err)
+	}
+	items, err := l.List()
+	if err != nil || len(items) != 1 {
+		t.Fatal("missing episode", err)
+	}
+	id := items[0].ID
+	address := "https://zokaj.com/thumbs/episode-1.jpg"
+	if err := l.SaveThumbnail(id, address); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if err := reopened.ImportZokaj(series); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.SaveThumbnail(id, ""); err != nil {
+		t.Fatal(err)
+	}
+	items, err = reopened.List()
+	if err != nil || len(items) != 1 || items[0].ThumbnailURL != address {
+		t.Fatalf("thumbnail was not preserved: %+v %v", items, err)
+	}
+}

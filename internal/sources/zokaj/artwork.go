@@ -150,3 +150,23 @@ func cardCover(heading *html.Node, base, name string) string {
 	}
 	return ""
 }
+
+func parseVideoThumbnail(doc *html.Node, base string) string {
+	poster := ""
+	walk(doc, func(n *html.Node) {
+		if poster != "" || n.Type != html.ElementNode {
+			return
+		}
+		if n.Data == "video" {
+			poster = imageURL(base, attr(n, "poster"))
+		}
+		if poster == "" {
+			poster = imageURL(base, attr(n, "data-poster"))
+		}
+	})
+	if poster != "" {
+		return poster
+	}
+	// Use the page's published preview image when there is no video poster.
+	return parseCover(doc, base, "")
+}

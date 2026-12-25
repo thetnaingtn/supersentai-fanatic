@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ExternalLink, Globe, LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react'
 import Modal from './Modal'
 import ZokajCatalogCard from './ZokajCatalogCard'
@@ -10,7 +10,26 @@ interface CatalogRequest {
   refresh: boolean
 }
 
-export default function ZokajBrowser({ onClose, onImported }: {
+function collectionKey(address: string) {
+  try {
+    const url = new URL(address)
+    return `${url.hostname.replace(/^www\./, '')}${url.pathname.replace(/\/$/, '')}`
+  } catch { return address }
+}
+
+function reduceMotion() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+interface CardPosition { left: number; top: number }
+
+function animateCard(card: HTMLElement, frames: Keyframe[], options: KeyframeAnimationOptions) {
+  try { return card.animate(frames, options) }
+  catch { return null }
+}
+
+export default function ZokajBrowser({ videos, onClose, onImported }: {
+  videos: Video[]
   onClose: () => void
   onImported: (videos: Video[], metadataWarning: string) => void
 }) {
@@ -25,12 +44,45 @@ export default function ZokajBrowser({ onClose, onImported }: {
   const [error, setError] = useState('')
   const [importError, setImportError] = useState('')
   const [url, setURL] = useState('')
+  const [addedNotice, setAddedNotice] = useState('')
+  const [metadataWarning, setMetadataWarning] = useState('')
+  const grid = useRef<HTMLDivElement>(null)
+  const previousPositions = useRef<Map<string, CardPosition> | null>(null)
+  const nextFocus = useRef<string | null>(null)
+  const importInFlight = useRef(false)
   const sentinel = useRef<HTMLDivElement>(null)
   const generation = useRef(0)
   const moreInFlight = useRef(false)
   const loadedPages = useRef(new Set<string>())
   const activeRequest = useRef(request)
   const { query } = request
+  const owned = useMemo(() => new Set(videos.filter(video => video.source === 'zokaj').map(video => collectionKey(video.sourceUrl))), [videos])
+  const visibleTitles = useMemo(() => catalog.titles.filter(title => !owned.has(collectionKey(title.url))), [catalog.titles, owned])
+
+  useLayoutEffect(() => {
+    const positions = previousPositions.current
+    previousPositions.current = null
+    if (!positions || !grid.current) return
+    const bounds = grid.current.getBoundingClientRect()
+    for (const card of grid.current.querySelectorAll<HTMLElement>('[data-catalog-url]')) {
+      const key = card.dataset.catalogUrl || ''
+      const before = positions.get(key)
+      if (before && !reduceMotion() && typeof card.animate === 'function') {
+        const after = card.getBoundingClientRect()
+        const x = before.left - (after.left - bounds.left)
+        const y = before.top - (after.top - bounds.top)
+        if (Math.abs(x) > 1 || Math.abs(y) > 1) {
+          const base = getComputedStyle(card).transform
+          animateCard(card, [
+            { transform: `translate(${x}px, ${y}px)${base === 'none' ? '' : ` ${base}`}` },
+            { transform: base },
+          ], { duration: 320, easing: 'cubic-bezier(.2,.8,.2,1)' })
+        }
+      }
+      if (key === nextFocus.current) card.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true })
+    }
+    nextFocus.current = null
+  }, [visibleTitles])
 
   useEffect(() => {
     if (!backend) return
@@ -94,6 +146,8 @@ export default function ZokajBrowser({ onClose, onImported }: {
     setMoreError('')
     setError('')
     setImportError('')
+    setAddedNotice('')
+    setMetadataWarning('')
     setCatalog({ titles: [], nextUrl: '' })
     setRequest(next)
   }
@@ -105,16 +159,44 @@ export default function ZokajBrowser({ onClose, onImported }: {
 
   async function add(address: string, fromLink = false) {
     const link = address.trim()
-    if (!backend || importing || !link) return
+    if (!backend || importInFlight.current || !link) return
+    importInFlight.current = true
     setImporting(link)
     setAddingLink(fromLink)
     setImportError('')
+    setAddedNotice('')
+    setMetadataWarning('')
     try {
       const result = await backend.ImportZokaj(link)
+      const key = collectionKey(link)
+      const cards = Array.from(grid.current?.querySelectorAll<HTMLElement>('[data-catalog-url]') || [])
+      const index = cards.findIndex(card => collectionKey(card.dataset.catalogUrl || '') === key)
+      const selected = cards[index]
+      if (selected?.contains(document.activeElement)) {
+        nextFocus.current = cards[index + 1]?.dataset.catalogUrl || cards[index - 1]?.dataset.catalogUrl || null
+      }
+      if (selected && !reduceMotion() && typeof selected.animate === 'function') {
+        const base = getComputedStyle(selected).transform
+        const exit = animateCard(selected, [
+          { opacity: 1, transform: base },
+          { opacity: 0, transform: `${base === 'none' ? '' : `${base} `}scale(.94)` },
+        ], { duration: 160, easing: 'ease-in', fill: 'forwards' })
+        if (exit) await exit.finished.catch(() => undefined)
+      }
+      if (grid.current) {
+        const bounds = grid.current.getBoundingClientRect()
+        previousPositions.current = new Map(cards.map(card => {
+          const rect = card.getBoundingClientRect()
+          return [card.dataset.catalogUrl || '', { left: rect.left - bounds.left, top: rect.top - bounds.top }]
+        }))
+      }
       onImported(result.videos, result.metadataWarning)
+      setAddedNotice(`Added ${catalog.titles.find(title => collectionKey(title.url) === key)?.title || 'collection'} to your library.`)
+      setMetadataWarning(result.metadataWarning)
+      if (fromLink) setURL('')
     }
     catch (e) { setImportError(String(e)) }
-    finally { setImporting(''); setAddingLink(false) }
+    finally { importInFlight.current = false; setImporting(''); setAddingLink(false) }
   }
 
   return <Modal label="Browse Zokaj" wide onClose={() => { if (!importing) onClose() }}>
@@ -129,11 +211,13 @@ export default function ZokajBrowser({ onClose, onImported }: {
     {error && <div role="alert" className="error-banner">{error}</div>}
     {importError && <div role="alert" className="error-banner">{importError}</div>}
     <div aria-live="polite" aria-busy={loading || loadingMore}>
-      {loading ? <div className="source-loading">{query ? 'Searching the Super Sentai catalog…' : 'Loading Zokaj…'}</div> : !error && !catalog.titles.length ? <div className="source-loading"><h3>No titles found{query ? ` for “${query}”` : ''}.</h3><p className="muted">Try another name or a shorter part of the title.</p></div> : <>
-        {query && !error && <p className="muted source-result-count">{catalog.titles.length} {catalog.titles.length === 1 ? 'title' : 'titles'} found</p>}
-        <div className="source-grid">{catalog.titles.map((title, index) => <ZokajCatalogCard key={title.url} title={title} index={index} adding={importing === title.url} disabled={!!importing} onAdd={() => void add(title.url)} />)}</div>
+      {loading ? <div className="source-loading">{query ? 'Searching the Super Sentai catalog…' : 'Loading Zokaj…'}</div> : !error && !visibleTitles.length ? <div className="source-loading"><h3>{catalog.titles.length ? 'These titles are already in your collection.' : `No titles found${query ? ` for “${query}”` : ''}.`}</h3><p className="muted">{catalog.titles.length ? catalog.nextUrl ? 'Scroll down to discover more titles.' : 'Try another search to discover something new.' : 'Try another name or a shorter part of the title.'}</p></div> : <>
+        {query && !error && <p className="muted source-result-count">{visibleTitles.length} {visibleTitles.length === 1 ? 'title' : 'titles'} available</p>}
+        <div ref={grid} className="source-grid">{visibleTitles.map(title => <ZokajCatalogCard key={title.url} title={title} index={catalog.titles.indexOf(title)} adding={importing === title.url} disabled={!!importing} onAdd={() => void add(title.url)} />)}</div>
       </>}
     </div>
+    <p className="sr-only" role="status">{addedNotice}</p>
+    {metadataWarning && <div className="notice" role="status">{metadataWarning}</div>}
     {!query && !loading && !error && <>
       {loadingMore && <div className="source-load-more" role="status"><LoaderCircle size={17} className="animate-spin" />Loading more titles…</div>}
       {moreError && <div className="source-more-error" role="alert"><p>{moreError}</p><button type="button" className="secondary" disabled={!!importing} onClick={() => void loadMore()}><RefreshCw size={14} />Retry</button></div>}
@@ -141,6 +225,6 @@ export default function ZokajBrowser({ onClose, onImported }: {
       {catalog.nextUrl && typeof IntersectionObserver === 'undefined' && <button type="button" className="secondary" disabled={loadingMore || !!importing} onClick={() => void loadMore()}>Load more titles</button>}
       {!catalog.nextUrl && catalog.titles.length > 0 && <p className="source-catalog-end muted" role="status">You’ve reached the end of the catalog.</p>}
     </>}
-    <footer className="source-footer">{query ? <button className="text-button" disabled={!!importing} onClick={clearSearch}><ArrowLeft size={15} />Back to catalog</button> : <span className="muted small">{catalog.titles.length} titles loaded</span>}<button className="text-button" onClick={() => { backend?.OpenZokajPage('https://zokaj.com/super-sentai').catch(e => setError(String(e))) }}>Visit Zokaj<ExternalLink size={14} /></button></footer>
+    <footer className="source-footer">{query ? <button className="text-button" disabled={!!importing} onClick={clearSearch}><ArrowLeft size={15} />Back to catalog</button> : <span className="muted small">{visibleTitles.length} {visibleTitles.length === 1 ? 'title' : 'titles'} available</span>}<button className="text-button" onClick={() => { backend?.OpenZokajPage('https://zokaj.com/super-sentai').catch(e => setError(String(e))) }}>Visit Zokaj<ExternalLink size={14} /></button></footer>
   </Modal>
 }

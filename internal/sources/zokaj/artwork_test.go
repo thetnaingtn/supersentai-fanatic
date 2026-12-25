@@ -76,3 +76,17 @@ func TestCatalogSupportsLazyAndResponsiveImages(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaybackThumbnailPrefersVideoPoster(t *testing.T) {
+	for _, test := range []struct{ body, want string }{
+		{`<meta property="og:image" content="/covers/team.jpg"><video poster="/thumbs/episode-1.jpg"></video>`, BaseURL + "/thumbs/episode-1.jpg"},
+		{`<div data-poster="/thumbs/episode-2.jpg"></div>`, BaseURL + "/thumbs/episode-2.jpg"},
+		{`<meta property="og:image" content="/thumbs/preview.jpg">`, BaseURL + "/thumbs/preview.jpg"},
+		{`<video poster="https://127.0.0.1/private.jpg"></video>`, ""},
+	} {
+		result, err := clientWith(test.body+`<iframe src="https://s.zokaj.net/embed/episode"></iframe>`, 200).Playback(context.Background(), BaseURL+"/team.html?ep=1")
+		if err != nil || result.ThumbnailURL != test.want || result.EmbedURL != "https://s.zokaj.net/embed/episode" {
+			t.Fatalf("unexpected playback metadata: %+v %v", result, err)
+		}
+	}
+}

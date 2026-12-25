@@ -19,21 +19,23 @@ import (
 )
 
 type Video struct {
-	ID          string  `json:"id"`
-	Title       string  `json:"title"`
-	Series      string  `json:"series"`
-	Kind        string  `json:"kind"`
-	Path        string  `json:"path"`
-	Position    float64 `json:"position"`
-	Duration    float64 `json:"duration"`
-	Favorite    bool    `json:"favorite"`
-	Watched     bool    `json:"watched"`
-	LastPlayed  int64   `json:"lastPlayed"`
-	Source      string  `json:"source"`
-	SourceURL   string  `json:"sourceUrl"`
-	CoverURL    string  `json:"coverUrl"`
-	Summary     string  `json:"summary"`
-	MetadataURL string  `json:"metadataUrl"`
+	ID           string  `json:"id"`
+	Title        string  `json:"title"`
+	Series       string  `json:"series"`
+	Kind         string  `json:"kind"`
+	Path         string  `json:"path"`
+	Position     float64 `json:"position"`
+	Duration     float64 `json:"duration"`
+	Favorite     bool    `json:"favorite"`
+	Watched      bool    `json:"watched"`
+	LastPlayed   int64   `json:"lastPlayed"`
+	Source       string  `json:"source"`
+	SourceURL    string  `json:"sourceUrl"`
+	CoverURL     string  `json:"coverUrl"`
+	Summary      string  `json:"summary"`
+	MetadataURL  string  `json:"metadataUrl"`
+	ThumbnailURL string  `json:"thumbnailUrl"`
+	ReleaseYear  int     `json:"releaseYear"`
 }
 
 type Library struct{ db *sql.DB }
@@ -115,6 +117,16 @@ func migrateSources(db *sql.DB) error {
 			return err
 		}
 	}
+	if !columns["thumbnail_url"] {
+		if _, err := tx.Exec(`ALTER TABLE videos ADD COLUMN thumbnail_url TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	if !columns["release_year"] {
+		if _, err := tx.Exec(`ALTER TABLE videos ADD COLUMN release_year INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -140,7 +152,7 @@ func (l *Library) DeleteCollection(series string) error {
 }
 
 func (l *Library) List() ([]Video, error) {
-	rows, err := l.db.Query(`SELECT id,title,series,kind,path,position,duration,favorite,watched,last_played,source,source_url,cover_url,summary,metadata_url FROM videos ORDER BY series,title`)
+	rows, err := l.db.Query(`SELECT id,title,series,kind,path,position,duration,favorite,watched,last_played,source,source_url,cover_url,summary,metadata_url,thumbnail_url,release_year FROM videos ORDER BY series,title`)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +160,7 @@ func (l *Library) List() ([]Video, error) {
 	items := []Video{}
 	for rows.Next() {
 		var v Video
-		if err := rows.Scan(&v.ID, &v.Title, &v.Series, &v.Kind, &v.Path, &v.Position, &v.Duration, &v.Favorite, &v.Watched, &v.LastPlayed, &v.Source, &v.SourceURL, &v.CoverURL, &v.Summary, &v.MetadataURL); err != nil {
+		if err := rows.Scan(&v.ID, &v.Title, &v.Series, &v.Kind, &v.Path, &v.Position, &v.Duration, &v.Favorite, &v.Watched, &v.LastPlayed, &v.Source, &v.SourceURL, &v.CoverURL, &v.Summary, &v.MetadataURL, &v.ThumbnailURL, &v.ReleaseYear); err != nil {
 			return nil, err
 		}
 		items = append(items, v)
@@ -178,13 +190,14 @@ func (l *Library) ImportZokaj(series zokaj.Series) error {
 		key := "zokaj:" + address
 		digest := sha256.Sum256([]byte(key))
 		id := hex.EncodeToString(digest[:])
-		_, err = tx.Exec(`INSERT INTO videos(id,title,series,kind,path,source,source_url,cover_url,summary,metadata_url)
-		 VALUES(?,?,?,?,?,'zokaj',?,?,?,?) ON CONFLICT(path) DO UPDATE SET
+		_, err = tx.Exec(`INSERT INTO videos(id,title,series,kind,path,source,source_url,cover_url,summary,metadata_url,release_year)
+		 VALUES(?,?,?,?,?,'zokaj',?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET
 		 title=CASE WHEN excluded.metadata_url!='' OR videos.metadata_url='' THEN excluded.title ELSE videos.title END,
 		 series=excluded.series,kind=excluded.kind,
+ release_year=CASE WHEN excluded.release_year>0 THEN excluded.release_year ELSE videos.release_year END,
 		 cover_url=CASE WHEN excluded.cover_url!='' THEN excluded.cover_url ELSE videos.cover_url END,
 		 summary=CASE WHEN excluded.metadata_url!='' AND ? THEN excluded.summary ELSE videos.summary END,
-		 metadata_url=CASE WHEN excluded.metadata_url!='' THEN excluded.metadata_url ELSE videos.metadata_url END`, id, ep.Title, series.Title, series.Kind, key, address, series.CoverURL, ep.Summary, ep.MetadataURL, ep.SummaryChecked)
+		 metadata_url=CASE WHEN excluded.metadata_url!='' THEN excluded.metadata_url ELSE videos.metadata_url END`, id, ep.Title, series.Title, series.Kind, key, address, series.CoverURL, ep.Summary, ep.MetadataURL, series.ReleaseYear, ep.SummaryChecked)
 		if err != nil {
 			return err
 		}
@@ -212,6 +225,13 @@ func (l *Library) OnlinePage(id string) (string, error) {
 
 func (l *Library) MarkOpened(id string) error {
 	return changed(l.db.Exec(`UPDATE videos SET last_played=? WHERE id=? AND source='zokaj'`, time.Now().UnixMilli(), id))
+}
+
+func (l *Library) SaveThumbnail(id, address string) error {
+	if address == "" {
+		return nil
+	}
+	return changed(l.db.Exec(`UPDATE videos SET thumbnail_url=? WHERE id=? AND source='zokaj'`, address, id))
 }
 
 // Import validates the entire selection before committing it. Reimporting a file
@@ -297,4 +317,13 @@ func (l *Library) File(id string) (string, error) {
 	var path string
 	err := l.db.QueryRow(`SELECT path FROM videos WHERE id=? AND source='local'`, id).Scan(&path)
 	return path, err
+}
+
+// SaveReleaseYear fills missing metadata without changing watch history.
+func (l *Library) SaveReleaseYear(series string, year int) error {
+	if year < 1900 || year > 2199 {
+		return errors.New("invalid release year")
+	}
+	_, err := l.db.Exec(`UPDATE videos SET release_year=? WHERE series=? AND source='zokaj' AND release_year=0`, year, series)
+	return err
 }

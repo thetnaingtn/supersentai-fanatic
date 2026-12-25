@@ -42,15 +42,17 @@ type Episode struct {
 	SummaryChecked bool   `json:"-"`
 }
 type Series struct {
-	Title    string    `json:"title"`
-	URL      string    `json:"url"`
-	CoverURL string    `json:"coverUrl"`
-	Kind     string    `json:"kind"`
-	Episodes []Episode `json:"episodes"`
+	ReleaseYear int       `json:"releaseYear"`
+	Title       string    `json:"title"`
+	URL         string    `json:"url"`
+	CoverURL    string    `json:"coverUrl"`
+	Kind        string    `json:"kind"`
+	Episodes    []Episode `json:"episodes"`
 }
 type Playback struct {
-	PageURL  string `json:"pageUrl"`
-	EmbedURL string `json:"embedUrl"`
+	PageURL      string `json:"pageUrl"`
+	EmbedURL     string `json:"embedUrl"`
+	ThumbnailURL string `json:"thumbnailUrl"`
 }
 type Client struct {
 	http         *http.Client
@@ -174,7 +176,7 @@ func (c *Client) Playback(ctx context.Context, page string) (Playback, error) {
 	if err != nil {
 		return Playback{}, err
 	}
-	result := Playback{PageURL: base}
+	result := Playback{PageURL: base, ThumbnailURL: parseVideoThumbnail(doc, base)}
 	// Use only published iframe sources or explicit links to Zokaj's player.
 	// Never run/decode scripts or guess a missing stream URL.
 	walk(doc, func(n *html.Node) {
@@ -254,7 +256,7 @@ func parseCatalog(doc *html.Node, base string) Catalog {
 	return result
 }
 func parseSeries(doc *html.Node, base string) (Series, error) {
-	result := Series{URL: base, Kind: "episode", Episodes: []Episode{}}
+	result := Series{ReleaseYear: parseReleaseYear(doc), URL: base, Kind: "episode", Episodes: []Episode{}}
 	names := episodeGuideTitles(doc, base)
 	seen := map[int]bool{}
 	add := func(value int) {
