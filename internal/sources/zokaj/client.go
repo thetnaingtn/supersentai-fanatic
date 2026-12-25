@@ -25,17 +25,21 @@ const maxPageSize = 4 << 20
 var number = regexp.MustCompile(`^\d{1,3}$`)
 
 type Title struct {
-	Title string `json:"title"`
-	URL   string `json:"url"`
+	Title    string `json:"title"`
+	URL      string `json:"url"`
+	CoverURL string `json:"coverUrl"`
 }
 type Catalog struct {
 	Titles  []Title `json:"titles"`
 	NextURL string  `json:"nextUrl"`
 }
 type Episode struct {
-	Number int    `json:"number"`
-	Title  string `json:"title"`
-	URL    string `json:"url"`
+	Number         int    `json:"number"`
+	Title          string `json:"title"`
+	URL            string `json:"url"`
+	Summary        string `json:"summary"`
+	MetadataURL    string `json:"metadataUrl"`
+	SummaryChecked bool   `json:"-"`
 }
 type Series struct {
 	Title    string    `json:"title"`
@@ -216,6 +220,7 @@ func text(n *html.Node) string {
 }
 func parseCatalog(doc *html.Node, base string) Catalog {
 	result := Catalog{Titles: []Title{}}
+	covers := catalogCovers(doc, base)
 	seen := map[string]bool{}
 	walk(doc, func(n *html.Node) {
 		if n.Type != html.ElementNode {
@@ -231,7 +236,11 @@ func parseCatalog(doc *html.Node, base string) Catalog {
 				name := text(link)
 				if address != "" && u != nil && strings.HasSuffix(u.Path, ".html") && name != "" && !seen[address] {
 					seen[address] = true
-					result.Titles = append(result.Titles, Title{Title: name, URL: address})
+					cover := covers[address]
+					if cover == "" {
+						cover = cardCover(n, base, name)
+					}
+					result.Titles = append(result.Titles, Title{Title: name, URL: address, CoverURL: cover})
 				}
 			})
 		}

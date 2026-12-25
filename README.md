@@ -23,6 +23,19 @@ Ensure your Go bin directory is on PATH. Wails installs/builds the frontend in `
 
 To package the desktop application, run `wails build` from `desktop/`.
 
+For a standalone app on your current Mac, you can also run this from the project root:
+
+```sh
+./scripts/build-macos.sh
+```
+
+This builds and embeds the frontend, compiles the production Go executable, packages a locally signed app, and creates an archive:
+
+- `desktop/build/bin/Sentai Fanatic.app`
+- `desktop/build/bin/Sentai-Fanatic-macOS-arm64.zip` on Apple Silicon (or `x86_64.zip` on Intel)
+
+In Finder, drag **Sentai Fanatic.app** to your Desktop or Applications folder, then double-click it. Running the packaged app does not require `wails dev`, a frontend development server, Go, or Node. It uses the saved library in Application Support. Re-run the build script after code changes and replace your installed copy while it is closed.
+
 ## Local storage
 
 The SQLite library is stored in the system's user configuration directory under `sentai-fanatic/library.sqlite3` (on macOS, `~/Library/Application Support/sentai-fanatic/`). It holds collection metadata, source page links, cover URLs, favorites, watched status, and the last episode opened. Zokaj video files are not downloaded or stored by the app; playback happens in the source's embedded player. The WebView may maintain its own temporary browser cache.
@@ -33,11 +46,16 @@ Previously imported local entries remain readable for compatibility. Removing th
 
 1. Restart the desktop app after updating the Go code (`cd desktop` then `wails dev`).
 2. Choose **Browse Zokaj** in the sidebar or at the top of the library.
+   Scroll down in the dialog to load more titles automatically. Browse cards display catalog covers and share the collection library’s card height, artwork height, spacing, and title styling, with a shield fallback for unavailable images. Loaded titles stay visible; there are no previous/next page controls. If loading more titles fails, use **Retry** without losing the existing list.
 3. Use **Search Super Sentai** to search titles across catalog pages, then choose **Add to library** on a result. Search ignores capitalization and matches all words you enter. **Clear** returns to browsing. The first search reads the catalog; subsequent searches use a ten-minute cache, and **Refresh** reloads it. You can also paste a Zokaj series/movie URL into **Have a series or movie link?**, for example, `https://zokaj.com/no-1-sentai-gozyuger.html`.
 4. Open the added collection and choose an episode. The app resolves the published player link each time you open it.
 5. Use **Next episode**, favorite controls, and **Mark watched** to track your viewing.
 
-When an episode guide provides a title, episodes appear as **Episode 01 (Title)** throughout the library and player. Episodes without a title retain **Episode 01**. Re-add an existing series through **Browse Zokaj** to refresh its titles while keeping favorites and watched status.
+Adding a collection also attempts to match it to [RangerWiki on Fandom](https://powerrangers.fandom.com/). Matched Fandom episode titles take precedence and appear as **Episode 01 (Title)** throughout the library and player, with a Fandom source link beside the episode. A matching movie uses its Fandom title. Matching is conservative: unrelated titles, sequels, and unmatched episode numbers retain Zokaj metadata. Playback URLs and available episode numbers always come from Zokaj. Re-add an existing series through **Browse Zokaj** to refresh metadata while keeping favorites and watched status.
+
+Summaries appear directly below **Open on Zokaj** and **Mark watched** in the player. Spoilers are allowed. Fandom's **Synopsis** or **Summary** section is preferred, with **Plot** as a fallback. Wiki formatting, references, templates, and media are removed, and long descriptions are capped at about 180 words. The Fandom source link provides attribution and access to the full article. Summaries are no longer shown as collapsed previews in the episode list.
+
+Fandom uses its public MediaWiki API, with a 25-second enrichment deadline and at most 50 episode revision pages per batch. If it is unavailable or the match is uncertain, the collection is still added and a notice explains that some metadata could not be loaded. Previously saved Fandom titles and summaries survive such fallback imports. Titles, summaries, and attribution URLs are stored in SQLite during collection add/re-add. Opening the library or an episode reads that saved metadata and makes no automatic Fandom requests, even if a summary is missing. Re-add a collection to explicitly refresh missing or outdated metadata. Fandom source links provide the original text, contributor history, and licensing details.
 
 Collection cards display the published series/movie cover. Covers are saved with new imports; existing Zokaj collections fetch missing artwork automatically when displayed and cache the URL in the library. Missing or unreadable covers use the shield fallback. Card artwork stays aligned at the top even when titles wrap onto multiple lines.
 
@@ -73,4 +91,4 @@ Tests cover persisted progress/favorites, duplicate import, import atomicity, in
 
 The React production build, lint for the new UI files, root Go tests, and desktop module compilation have been checked. Full frontend lint still reports three pre-existing empty-interface errors in the old product UI components. The loopback listener lifecycle test skips because this sandbox denies local port binding; the request/byte-range handlers are tested without a socket.
 
-Live Zokaj HTML could be inspected only through the web reader. Shell DNS access to Zokaj is blocked, and the browser tool could not connect. Source parsing has therefore been checked against synthetic fixtures reflecting the visible page structure, not a downloaded HTML snapshot. The catalog parser and live iframe playback need a desktop smoke test on a machine with site access. A successful build does not establish that the source currently permits or serves a working embed.
+Live Zokaj and Fandom HTML could be inspected only through the web reader. Fandom enrichment is tested with synthetic API responses covering matching, title mapping, summary extraction and markup cleanup, fallback, and persistence; live API access remains unverified in this sandbox. Shell DNS access to Zokaj is blocked, and the browser tool could not connect. Source parsing has therefore been checked against synthetic fixtures reflecting the visible page structure, not a downloaded HTML snapshot. The catalog parser and live iframe playback need a desktop smoke test on a machine with site access. A successful build does not establish that the source currently permits or serves a working embed.

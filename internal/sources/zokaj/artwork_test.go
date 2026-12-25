@@ -40,3 +40,39 @@ func TestSeriesAndArtworkExposeCoverWithoutDownloadingIt(t *testing.T) {
 		t.Fatalf("artwork lookup: %q %v", cover, err)
 	}
 }
+
+func TestCatalogPairsEachTitleWithItsOwnThumbnail(t *testing.T) {
+	doc := document(t, `<main>
+ <article><a href="/team-a.html"><img src="/covers/a.jpg"></a><h2><a href="/team-a.html">Team A</a></h2></article>
+ <article><a href="/team-b.html"><img src="data:image/png;base64,placeholder" data-src="/covers/b.webp"></a><h2><a href="/team-b.html">Team B</a></h2></article>
+ <article><img alt="Team C" src="/covers/c.png"><h2><a href="/team-c.html">Team C</a></h2></article>
+ <article><h2><a href="/team-d.html">Team D</a></h2></article>
+ <a rel="next" href="/super-sentai/page/2">Next</a></main>`)
+	result := parseCatalog(doc, BaseURL+"/super-sentai")
+	if len(result.Titles) != 4 {
+		t.Fatalf("wrong titles: %+v", result)
+	}
+	for i, want := range []string{BaseURL + "/covers/a.jpg", BaseURL + "/covers/b.webp", BaseURL + "/covers/c.png", ""} {
+		if result.Titles[i].CoverURL != want {
+			t.Errorf("%s: got %q want %q", result.Titles[i].Title, result.Titles[i].CoverURL, want)
+		}
+	}
+	if result.NextURL != BaseURL+"/super-sentai/page/2" {
+		t.Fatal("cover parsing changed pagination")
+	}
+}
+
+func TestCatalogSupportsLazyAndResponsiveImages(t *testing.T) {
+	for _, test := range []struct{ image, want string }{
+		{`<img data-lazy-src="/lazy.jpg">`, BaseURL + "/lazy.jpg"},
+		{`<img data-original="/original.jpg">`, BaseURL + "/original.jpg"},
+		{`<img src="data:image/gif;base64,placeholder" srcset="/small.jpg 300w, /large.jpg 600w">`, BaseURL + "/small.jpg"},
+		{`<img src="http://127.0.0.1/private">`, ""},
+	} {
+		doc := document(t, `<article><a href="/team.html">`+test.image+`</a><h2><a href="/team.html">Team</a></h2></article>`)
+		result := parseCatalog(doc, BaseURL+"/super-sentai")
+		if len(result.Titles) != 1 || result.Titles[0].CoverURL != test.want {
+			t.Fatalf("wrong cover for %s: %+v", test.image, result)
+		}
+	}
+}

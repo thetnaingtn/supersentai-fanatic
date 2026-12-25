@@ -50,7 +50,7 @@ export default function CollectionCard({ name, videos, index, onOpen, onDelete }
       {!hasCover && <span className="art-number">{String(index + 1).padStart(2, '0')}</span>}
     </div>
     <div className="collection-detail">
-      <h3>{name}</h3>
+      <h3 title={name}>{name}</h3>
       <p>{videos.length} {videos.length === 1 ? 'video' : 'videos'} <span>·</span> {watched} watched</p>
       <div className="progress-track"><span style={{ width: `${watched / videos.length * 100}%` }} /></div>
     </div>

@@ -74,10 +74,7 @@ func parseCover(doc *html.Node, base, name string) string {
 		if n.Data != "img" {
 			return
 		}
-		address := imageURL(base, attr(n, "data-src"))
-		if address == "" {
-			address = imageURL(base, attr(n, "src"))
-		}
+		address := imageNodeURL(n, base)
 		if address == "" {
 			return
 		}
@@ -94,6 +91,61 @@ func parseCover(doc *html.Node, base, name string) string {
 	for _, address := range []string{openGraph, twitter, poster, matching} {
 		if address != "" {
 			return address
+		}
+	}
+	return ""
+}
+
+func imageNodeURL(n *html.Node, base string) string {
+	for _, key := range []string{"data-src", "data-lazy-src", "data-original", "src"} {
+		if address := imageURL(base, attr(n, key)); address != "" {
+			return address
+		}
+	}
+	for _, key := range []string{"data-srcset", "srcset"} {
+		for _, candidate := range strings.Split(attr(n, key), ",") {
+			parts := strings.Fields(candidate)
+			if len(parts) > 0 {
+				if address := imageURL(base, parts[0]); address != "" {
+					return address
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// Associate a listing thumbnail with the exact title page its image links to.
+// This avoids fetching every series page just to display the browse catalog.
+func catalogCovers(doc *html.Node, base string) map[string]string {
+	covers := map[string]string{}
+	walk(doc, func(n *html.Node) {
+		if n.Type != html.ElementNode || n.Data != "a" {
+			return
+		}
+		address := resolvePage(base, attr(n, "href"))
+		if address == "" || covers[address] != "" {
+			return
+		}
+		walk(n, func(image *html.Node) {
+			if covers[address] == "" && image.Type == html.ElementNode && image.Data == "img" {
+				covers[address] = imageNodeURL(image, base)
+			}
+		})
+	})
+	return covers
+}
+
+func cardCover(heading *html.Node, base, name string) string {
+	for parent := heading.Parent; parent != nil; parent = parent.Parent {
+		if parent.Type != html.ElementNode {
+			continue
+		}
+		if parent.Data == "article" || parent.Data == "li" {
+			return parseCover(parent, base, name)
+		}
+		if parent.Data == "body" || parent.Data == "main" {
+			break
 		}
 	}
 	return ""

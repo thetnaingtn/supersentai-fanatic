@@ -19,19 +19,21 @@ import (
 )
 
 type Video struct {
-	ID         string  `json:"id"`
-	Title      string  `json:"title"`
-	Series     string  `json:"series"`
-	Kind       string  `json:"kind"`
-	Path       string  `json:"path"`
-	Position   float64 `json:"position"`
-	Duration   float64 `json:"duration"`
-	Favorite   bool    `json:"favorite"`
-	Watched    bool    `json:"watched"`
-	LastPlayed int64   `json:"lastPlayed"`
-	Source     string  `json:"source"`
-	SourceURL  string  `json:"sourceUrl"`
-	CoverURL   string  `json:"coverUrl"`
+	ID          string  `json:"id"`
+	Title       string  `json:"title"`
+	Series      string  `json:"series"`
+	Kind        string  `json:"kind"`
+	Path        string  `json:"path"`
+	Position    float64 `json:"position"`
+	Duration    float64 `json:"duration"`
+	Favorite    bool    `json:"favorite"`
+	Watched     bool    `json:"watched"`
+	LastPlayed  int64   `json:"lastPlayed"`
+	Source      string  `json:"source"`
+	SourceURL   string  `json:"sourceUrl"`
+	CoverURL    string  `json:"coverUrl"`
+	Summary     string  `json:"summary"`
+	MetadataURL string  `json:"metadataUrl"`
 }
 
 type Library struct{ db *sql.DB }
@@ -103,6 +105,16 @@ func migrateSources(db *sql.DB) error {
 			return err
 		}
 	}
+	if !columns["summary"] {
+		if _, err := tx.Exec(`ALTER TABLE videos ADD COLUMN summary TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	if !columns["metadata_url"] {
+		if _, err := tx.Exec(`ALTER TABLE videos ADD COLUMN metadata_url TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -128,7 +140,7 @@ func (l *Library) DeleteCollection(series string) error {
 }
 
 func (l *Library) List() ([]Video, error) {
-	rows, err := l.db.Query(`SELECT id,title,series,kind,path,position,duration,favorite,watched,last_played,source,source_url,cover_url FROM videos ORDER BY series,title`)
+	rows, err := l.db.Query(`SELECT id,title,series,kind,path,position,duration,favorite,watched,last_played,source,source_url,cover_url,summary,metadata_url FROM videos ORDER BY series,title`)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +148,7 @@ func (l *Library) List() ([]Video, error) {
 	items := []Video{}
 	for rows.Next() {
 		var v Video
-		if err := rows.Scan(&v.ID, &v.Title, &v.Series, &v.Kind, &v.Path, &v.Position, &v.Duration, &v.Favorite, &v.Watched, &v.LastPlayed, &v.Source, &v.SourceURL, &v.CoverURL); err != nil {
+		if err := rows.Scan(&v.ID, &v.Title, &v.Series, &v.Kind, &v.Path, &v.Position, &v.Duration, &v.Favorite, &v.Watched, &v.LastPlayed, &v.Source, &v.SourceURL, &v.CoverURL, &v.Summary, &v.MetadataURL); err != nil {
 			return nil, err
 		}
 		items = append(items, v)
@@ -166,7 +178,13 @@ func (l *Library) ImportZokaj(series zokaj.Series) error {
 		key := "zokaj:" + address
 		digest := sha256.Sum256([]byte(key))
 		id := hex.EncodeToString(digest[:])
-		_, err = tx.Exec(`INSERT INTO videos(id,title,series,kind,path,source,source_url,cover_url) VALUES(?,?,?,?,?,'zokaj',?,?) ON CONFLICT(path) DO UPDATE SET title=excluded.title,series=excluded.series,kind=excluded.kind,cover_url=CASE WHEN excluded.cover_url != '' THEN excluded.cover_url ELSE videos.cover_url END`, id, ep.Title, series.Title, series.Kind, key, address, series.CoverURL)
+		_, err = tx.Exec(`INSERT INTO videos(id,title,series,kind,path,source,source_url,cover_url,summary,metadata_url)
+		 VALUES(?,?,?,?,?,'zokaj',?,?,?,?) ON CONFLICT(path) DO UPDATE SET
+		 title=CASE WHEN excluded.metadata_url!='' OR videos.metadata_url='' THEN excluded.title ELSE videos.title END,
+		 series=excluded.series,kind=excluded.kind,
+		 cover_url=CASE WHEN excluded.cover_url!='' THEN excluded.cover_url ELSE videos.cover_url END,
+		 summary=CASE WHEN excluded.metadata_url!='' AND ? THEN excluded.summary ELSE videos.summary END,
+		 metadata_url=CASE WHEN excluded.metadata_url!='' THEN excluded.metadata_url ELSE videos.metadata_url END`, id, ep.Title, series.Title, series.Kind, key, address, series.CoverURL, ep.Summary, ep.MetadataURL, ep.SummaryChecked)
 		if err != nil {
 			return err
 		}

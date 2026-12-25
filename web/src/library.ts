@@ -12,11 +12,14 @@ export interface Video {
   source: 'local' | 'zokaj'
   sourceUrl: string
   coverUrl: string
+  summary: string
+  metadataUrl: string
 }
 
-export interface ZokajTitle { title: string; url: string }
+export interface ZokajTitle { title: string; url: string; coverUrl: string }
 export interface ZokajCatalog { titles: ZokajTitle[]; nextUrl: string }
 export interface ZokajPlayback { pageUrl: string; embedUrl: string }
+export interface ImportResult { videos: Video[]; metadataWarning: string }
 
 interface Backend {
   ListVideos(): Promise<Video[]>
@@ -28,7 +31,8 @@ interface Backend {
   BrowseZokaj(page: string): Promise<ZokajCatalog>
   SearchZokaj(query: string, refresh: boolean): Promise<ZokajCatalog>
   CollectionArtwork(series: string): Promise<string>
-  ImportZokaj(page: string): Promise<Video[]>
+  ImportZokaj(page: string): Promise<ImportResult>
+  OpenFandomPage(page: string): Promise<void>
   ZokajPlayback(id: string): Promise<ZokajPlayback>
   OpenZokajPage(page: string): Promise<void>
 }

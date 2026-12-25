@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
 
 	"github.com/thetnaingtn/sentai-fanatic/internal/library"
+	"github.com/thetnaingtn/sentai-fanatic/internal/metadata/fandom"
 	"github.com/thetnaingtn/sentai-fanatic/internal/sources/zokaj"
 	"github.com/thetnaingtn/sentai-fanatic/server/frontend"
 	"github.com/wailsapp/wails/v2"
@@ -23,6 +25,12 @@ type App struct {
 	library *library.Library
 	media   *library.MediaServer
 	zokaj   *zokaj.Client
+	fandom  *fandom.Client
+}
+
+type ImportResult struct {
+	Videos          []library.Video `json:"videos"`
+	MetadataWarning string          `json:"metadataWarning"`
 }
 
 func (a *App) BrowseZokaj(page string) (zokaj.Catalog, error) {
@@ -50,16 +58,32 @@ func (a *App) CollectionArtwork(series string) (string, error) {
 	}
 	return cover, a.library.SaveCollectionArtwork(series, cover)
 }
-func (a *App) ImportZokaj(page string) ([]library.Video, error) {
+func (a *App) ImportZokaj(page string) (ImportResult, error) {
 	series, err := a.zokaj.Series(a.ctx, page)
 	if err != nil {
-		return nil, err
+		return ImportResult{}, err
 	}
-	if err := a.library.ImportZokaj(series); err != nil {
-		return nil, err
+	enriched, metadataErr := a.fandom.Enrich(a.ctx, series)
+	result := ImportResult{}
+	if metadataErr != nil {
+		slog.Warn("Fandom metadata incomplete", "collection", series.Title, "error", metadataErr)
+		result.MetadataWarning = "Collection added. Some Fandom metadata could not be loaded; available titles were kept. Add the collection again to retry."
 	}
-	return a.library.List()
+	if err := a.library.ImportZokaj(enriched); err != nil {
+		return ImportResult{}, err
+	}
+	result.Videos, err = a.library.List()
+	return result, err
 }
+func (a *App) OpenFandomPage(page string) error {
+	address, err := fandom.PageURL(page)
+	if err != nil {
+		return err
+	}
+	runtime.BrowserOpenURL(a.ctx, address)
+	return nil
+}
+
 func (a *App) ZokajPlayback(id string) (zokaj.Playback, error) {
 	page, err := a.library.OnlinePage(id)
 	if err != nil {
@@ -120,7 +144,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	app := &App{library: collection, media: media, zokaj: zokaj.NewClient()}
+	app := &App{library: collection, media: media, zokaj: zokaj.NewClient(), fandom: fandom.NewClient()}
 	return wails.Run(&options.App{
 		Title: "Sentai Fanatic", Width: 1360, Height: 900, MinWidth: 960, MinHeight: 680,
 		BackgroundColour: &options.RGBA{R: 13, G: 15, B: 20, A: 255},
