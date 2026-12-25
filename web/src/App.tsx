@@ -7,6 +7,7 @@ import ZokajBrowser from './ZokajBrowser'
 import CollectionCard from './CollectionCard'
 import EpisodeRow from './EpisodeRow'
 import ContinueWatchingCard from './ContinueWatchingCard'
+import appIcon from './assets/sentai-fanatic-icon.png'
 
 type View = 'library' | 'series' | 'favorites' | 'movies'
 
@@ -150,7 +151,7 @@ export default function App() {
 
   return <div className="app-shell">
     <aside className="sidebar" inert={browsing || !!active || pendingDelete !== null}>
-      <a className="brand" href="#" onClick={e => { e.preventDefault(); setView('library'); setSeries(null) }}><span className="brand-icon"><Shield size={24} /></span><span>SENTAI<span className="brand-sub">FANATIC</span></span></a>
+      <a className="brand" href="#" onClick={e => { e.preventDefault(); setView('library'); setSeries(null) }}><img className="brand-icon" src={appIcon} alt="" width={43} height={43} /><span>SENTAI<span className="brand-sub">FANATIC</span></span></a>
       <p className="nav-label">YOUR SPACE</p>
       <nav aria-label="Main navigation">
         <button className={`nav-item ${view === 'library' ? 'selected' : ''}`} aria-current={view === 'library' ? 'page' : undefined} onClick={() => navigate('library')}><Library size={19} />My library<span>{new Set(videos.map(v => v.series)).size}</span></button>
