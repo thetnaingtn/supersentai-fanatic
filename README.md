@@ -36,6 +36,31 @@ This builds and embeds the frontend, compiles the production Go executable, pack
 
 In Finder, drag **Sentai Fanatic.app** to your Desktop or Applications folder, then double-click it. Running the packaged app does not require `wails dev`, a frontend development server, Go, or Node. It uses the saved library in Application Support. Re-run the build script after code changes and replace your installed copy while it is closed.
 
+## Automated releases
+
+The [release workflow](.github/workflows/release.yml) builds on native GitHub-hosted runners and publishes a GitHub Release when you push a version tag such as `v1.0.0`. All four builds and their Go backend tests must succeed before publication. Tags with a suffix such as `v1.0.0-beta.1` create prereleases.
+
+Release downloads include:
+
+- `Sentai-Fanatic-macOS-arm64.zip` for Apple Silicon Macs.
+- `Sentai-Fanatic-macOS-x86_64.zip` for Intel Macs.
+- `Sentai-Fanatic-Windows-amd64.zip` containing the Windows x64 executable.
+- `Sentai-Fanatic-Linux-amd64.tar.gz` containing the Linux x64 executable.
+- `SHA256SUMS.txt` for verifying the downloads.
+
+After merging the workflow, create a release from the intended commit:
+
+```sh
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+You can also use **Actions → Release desktop app → Run workflow** to check packaging without publishing a release. Manual runs upload packages as workflow artifacts retained for 14 days. GitHub shows this manual trigger after the workflow reaches the default branch; select the branch you want to build when running it.
+
+No additional secrets are required: publishing uses the workflow's `GITHUB_TOKEN`. macOS apps use ad hoc signing, without Apple notarization, and Windows executables are unsigned, so operating system security prompts may appear. Windows uses Wails' WebView2 download bootstrapper when the runtime is missing (internet access is required). Linux packages target Ubuntu 24.04 or compatible distributions and require GTK 3 and WebKitGTK 4.1 at runtime (`sudo apt-get install libgtk-3-0t64 libwebkit2gtk-4.1-0` on Ubuntu 24.04); they are not standalone packages for every Linux distribution.
+
+The macOS build script also accepts `RELEASE_VERSION=v1.0.0` to set the app bundle version; local builds default to `0.1.0`.
+
 ## Local storage
 
 The SQLite library is stored in the system's user configuration directory under `sentai-fanatic/library.sqlite3` (on macOS, `~/Library/Application Support/sentai-fanatic/`). It holds collection metadata, source page links, cover URLs, favorites, watched status, and the last episode opened. Zokaj video files are not downloaded or stored by the app; playback happens in the source's embedded player. The WebView may maintain its own temporary browser cache.

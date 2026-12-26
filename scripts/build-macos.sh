@@ -9,6 +9,14 @@ fi
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 app_dir="$project_dir/desktop/build/bin/Sentai Fanatic.app"
 archive_path="$project_dir/desktop/build/bin/Sentai-Fanatic-macOS-$(uname -m).zip"
+release_version="${RELEASE_VERSION:-0.1.0}"
+# CFBundle versions contain only numbers; keep any prerelease suffix in the release tag.
+bundle_version="${release_version#v}"
+bundle_version="${bundle_version%%[-+]*}"
+if [[ ! "$bundle_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  printf 'RELEASE_VERSION must have the form v1.2.3 or 1.2.3 (with an optional suffix).\n' >&2
+  exit 1
+fi
 
 pnpm --dir "$project_dir/web" run build
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
@@ -56,6 +64,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $bundle_version" "$app_dir/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $bundle_version" "$app_dir/Contents/Info.plist"
 plutil -lint "$app_dir/Contents/Info.plist"
 codesign --force --deep --sign - "$app_dir"
 codesign --verify --deep --strict "$app_dir"
