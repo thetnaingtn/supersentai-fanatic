@@ -1,0 +1,161 @@
+name: Release desktop app
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macOS-arm64
+            runner: macos-15
+          - target: macOS-x86_64
+            runner: macos-15-intel
+          - target: Windows-amd64
+            runner: windows-2022
+          - target: Linux-amd64
+            runner: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.x'
+          check-latest: true
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10'
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Configure Windows C compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Use the runner's MinGW toolchain for go-sqlite3; link its runtime statically.
+          $compiler = Get-Command gcc -ErrorAction Stop
+          (Split-Path $compiler.Source) | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          'CC=gcc' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          'CGO_LDFLAGS=-static-libgcc' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & $compiler.Source --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install frontend dependencies
+        run: pnpm --dir web install --frozen-lockfile
+
+      - name: Build frontend
+        if: runner.os != 'macOS'
+        run: pnpm --dir web run build
+
+      - name: Test Go backend
+        run: go test ./...
+
+      - name: Install Wails CLI
+        if: runner.os != 'macOS'
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.0
+
+      - name: Build and package macOS app
+        if: runner.os == 'macOS'
+        env:
+          RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0' }}
+        run: bash scripts/build-macos.sh
+
+      - name: Build and package Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          Copy-Item ../assets/sentai-fanatic-icon.png build/appicon.png
+          wails build -clean -m -s -skipbindings -platform windows/amd64 -webview2 download
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -LiteralPath 'build/bin/Sentai Fanatic.exe' -DestinationPath 'build/bin/Sentai-Fanatic-Windows-amd64.zip'
+
+      - name: Build and package Linux app
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          wails build -clean -m -s -skipbindings -platform linux/amd64 -tags webkit2_41
+          tar -czf build/bin/Sentai-Fanatic-Linux-amd64.tar.gz -C build/bin 'Sentai Fanatic'
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            desktop/build/bin/Sentai-Fanatic-*.zip
+            desktop/build/bin/Sentai-Fanatic-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: packages
+
+      - name: Create checksums and publish
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          sha256sum Sentai-Fanatic-* > SHA256SUMS.txt
+          # Reuse an existing release so a failed upload can be retried.
+          if ! gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            args=(--verify-tag --title "Sentai Fanatic $RELEASE_TAG" --generate-notes --draft)
+            if [[ "$RELEASE_TAG" == *-* ]]; then
+              args+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" "${args[@]}"
+          fi
+          gh release upload "$RELEASE_TAG" Sentai-Fanatic-* SHA256SUMS.txt --clobber
+          gh release edit "$RELEASE_TAG" --draft=false
